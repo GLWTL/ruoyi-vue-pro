@@ -9,6 +9,7 @@ import cn.hutool.http.HttpUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.ai.controller.admin.chat.vo.message.AiChatMessagePageReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.chat.vo.message.AiChatMessageRespVO;
@@ -26,6 +27,7 @@ import cn.iocoder.yudao.module.ai.enums.model.AiPlatformEnum;
 import cn.iocoder.yudao.module.ai.framework.ai.core.webserch.AiWebSearchClient;
 import cn.iocoder.yudao.module.ai.framework.ai.core.webserch.AiWebSearchRequest;
 import cn.iocoder.yudao.module.ai.framework.ai.core.webserch.AiWebSearchResponse;
+import cn.iocoder.yudao.module.ai.framework.ai.core.tool.SecurityContextToolCallback;
 import cn.iocoder.yudao.module.ai.service.knowledge.AiKnowledgeDocumentService;
 import cn.iocoder.yudao.module.ai.service.knowledge.AiKnowledgeSegmentService;
 import cn.iocoder.yudao.module.ai.service.knowledge.bo.AiKnowledgeSegmentSearchReqBO;
@@ -53,6 +55,8 @@ import org.springframework.ai.mcp.client.common.autoconfigure.properties.McpClie
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.resolution.ToolCallbackResolver;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
@@ -376,7 +380,8 @@ public class AiChatMessageServiceImpl implements AiChatMessageService {
         }
 
         // 2.1 查询 tool 工具
-        List<ToolCallback> toolCallbacks = getToolCallbackListByRoleId(conversation.getRoleId());
+        List<ToolCallback> toolCallbacks = wrapToolCallbacksWithSecurityContext(
+                getToolCallbackListByRoleId(conversation.getRoleId()));
         Map<String,Object> toolContext = CollUtil.isNotEmpty(toolCallbacks) ? AiUtils.buildCommonToolContext()
                 : Map.of();
         // 2.2 构建 ChatOptions 对象
@@ -385,6 +390,26 @@ public class AiChatMessageServiceImpl implements AiChatMessageService {
                 conversation.getTemperature(), conversation.getMaxTokens(),
                 toolCallbacks, toolContext);
         return new Prompt(chatMessages, chatOptions);
+    }
+
+    /**
+     * 为当前聊天请求选出的工具保留登录身份。
+     *
+     * <p>流式模型响应会在 Reactor 线程上触发 Tool 调用，而 Spring Security 的上下文默认使用
+     * ThreadLocal 保存。因此需要在当前请求线程捕获认证信息，并在 Tool 被调用时恢复它。</p>
+     */
+    private List<ToolCallback> wrapToolCallbacksWithSecurityContext(List<ToolCallback> toolCallbacks) {
+        if (CollUtil.isEmpty(toolCallbacks)) {
+            return toolCallbacks;
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null) {
+            return toolCallbacks;
+        }
+        Long tenantId = TenantContextHolder.getTenantId();
+        return toolCallbacks.stream()
+                .map(callback -> new SecurityContextToolCallback(callback, authentication, tenantId))
+                .collect(Collectors.toList());
     }
 
     private List<ToolCallback> getToolCallbackListByRoleId(Long roleId) {

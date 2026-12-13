@@ -47,9 +47,14 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import cn.iocoder.yudao.module.ai.tool.method.DictDataTool;
+import cn.iocoder.yudao.module.ai.tool.method.DictTypeTool;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-
+import cn.iocoder.yudao.module.system.service.dict.DictDataService;
+import cn.iocoder.yudao.module.system.service.dict.DictTypeService;
 /**
  * 芋道 AI 自动配置
  *
@@ -147,7 +152,8 @@ public class AiAutoConfiguration {
         }
         DeepSeekChatModel openAiChatModel = DeepSeekChatModel.builder()
                 .deepSeekApi(DeepSeekApi.builder()
-                        .baseUrl(SiliconFlowApiConstants.DEFAULT_BASE_URL)
+                        .baseUrl(StrUtil.blankToDefault(properties.getBaseUrl(),
+                                SiliconFlowApiConstants.DEFAULT_BASE_URL))
                         .apiKey(properties.getApiKey())
                         .build())
                 .defaultOptions(DeepSeekChatOptions.builder()
@@ -430,8 +436,32 @@ public class AiAutoConfiguration {
      * 参考自 <a href="https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html">MCP Server Boot Starter</>
      */
     @Bean
-    public List<ToolCallback> toolCallbacks(PersonService personService) {
-        return List.of(ToolCallbacks.from(personService));
+    public DictTypeTool dictTypeTool(DictTypeService dictTypeService) {
+        return new DictTypeTool(dictTypeService);
+    }
+
+    @Bean
+    public DictDataTool dictDataTool(DictDataService dictDataService) {
+        return new DictDataTool(dictDataService);
+    }
+
+    @Bean
+    public List<ToolCallback> toolCallbacks(
+            DictTypeTool dictTypeTool,
+            DictDataTool dictDataTool) {
+
+        ToolCallback[] dictTypeCallbacks =
+                ToolCallbacks.from(dictTypeTool);
+        ToolCallback[] dictDataCallbacks =
+                ToolCallbacks.from(dictDataTool);
+
+        List<ToolCallback> callbacks =
+                new ArrayList<>(dictTypeCallbacks.length + dictDataCallbacks.length);
+
+        Collections.addAll(callbacks, dictTypeCallbacks);
+        Collections.addAll(callbacks, dictDataCallbacks);
+
+        return callbacks;
     }
 
 }

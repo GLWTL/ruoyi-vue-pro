@@ -138,7 +138,7 @@ public class AiModelFactoryImpl implements AiModelFactory {
                 case HUN_YUAN:
                     return buildHunYuanChatModel(apiKey, url);
                 case SILICON_FLOW:
-                    return buildSiliconFlowChatModel(apiKey);
+                    return buildSiliconFlowChatModel(apiKey, url);
                 case ZHI_PU:
                     return buildZhiPuChatModel(apiKey, url);
                 case MINI_MAX:
@@ -394,9 +394,10 @@ public class AiModelFactoryImpl implements AiModelFactory {
     /**
      * 可参考 {@link AiAutoConfiguration#siliconFlowChatClient(YudaoAiProperties)}
      */
-    private ChatModel buildSiliconFlowChatModel(String apiKey) {
+    private ChatModel buildSiliconFlowChatModel(String apiKey, String url) {
         YudaoAiProperties.SiliconFlow properties = new YudaoAiProperties.SiliconFlow()
-                .setApiKey(apiKey);
+                .setApiKey(apiKey)
+                .setBaseUrl(url);
         return new AiAutoConfiguration().buildSiliconFlowChatClient(properties);
     }
 
