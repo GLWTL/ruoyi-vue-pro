@@ -27,11 +27,11 @@ public class LangChainChatReqVO {
 
     @Schema(description = "最近三轮已完成的问答，按时间顺序排列")
     @Size(max = 6)
-    private List<@NotNull @Valid HistoryMessage> history;
+    private List<@NotNull @Valid HistoryMessage> history;//消息列表，里面每一条是 HistoryMessage。
 
     public record HistoryMessage(
             @NotNull @Pattern(regexp = "user|assistant") String role,
             @NotBlank String content) {
-    }
+    }//**record 就是 “纯数据盒子”，帮你省去模板代码。**角色+内容
 
 }

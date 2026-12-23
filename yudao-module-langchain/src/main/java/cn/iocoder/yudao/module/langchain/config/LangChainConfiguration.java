@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * 外部 LangChain 模块配置。
  */
-@Configuration
-@EnableConfigurationProperties(LangChainProperties.class)
+@Configuration//告诉 Spring：这是配置类
+@EnableConfigurationProperties(LangChainProperties.class)//告诉 Spring：注册并绑定 LangChainProperties
 public class LangChainConfiguration {
 }

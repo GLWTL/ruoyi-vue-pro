@@ -1,7 +1,7 @@
 <template>
   <main class="page">
-    <section v-if="!accessToken" class="card login-card">
-      <h1>LangChain 验证台</h1>
+    <section v-if="!accessToken" class="login-card">
+      <h1><span class="brand-wordmark">myAgent</span> 智能助手</h1>
       <p>使用本系统账号登录；Token 和租户编号仅保存在当前浏览器。</p>
 
       <label>
@@ -23,68 +23,203 @@
       </button>
     </section>
 
-    <section v-else class="card chat-card">
+    <section
+      v-else
+      class="chat-card"
+      :style="{ '--sidebar-default-width': SIDEBAR_DEFAULT_WIDTH + 'px' }"
+      @pointerdown.capture="recordLoginActivity"
+      @keydown.capture="recordLoginActivity"
+      @keydown.esc="closeConversations(true)"
+    >
       <header class="chat-header">
-        <div>
-          <h1>myAgent 验证平台</h1>
+        <div class="chat-brand">
+          <button
+            ref="conversationsToggle"
+            type="button"
+            class="sidebar-toggle"
+            aria-controls="conversation-sidebar"
+            :aria-expanded="conversationsOpen"
+            :aria-label="conversationsOpen ? '收起会话列表' : '展开会话列表'"
+            @click="conversationsOpen = !conversationsOpen"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <path d="M9 5v14" />
+            </svg>
+          </button>
+          <h1><span class="brand-wordmark">myAgent</span> 智能助手</h1>
         </div>
-        <button class="secondary" @click="logout">退出登录</button>
       </header>
 
-      <div ref="messagesContainer" class="messages">
-        <div v-for="(message, index) in messages" :key="index" :class="['chat-row', message.role]">
-          <div :class="['avatar', message.role]" :title="message.role === 'user' ? '我' : 'LangChain'">
-            <svg v-if="message.role === 'user'" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="8" r="3.2" />
-              <path d="M5.5 19c.8-3.2 3.2-5 6.5-5s5.7 1.8 6.5 5" />
-            </svg>
-            <svg v-else viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 4V2.5M9 2.5h6" />
-              <rect x="4.5" y="6" width="15" height="13" rx="3" />
-              <path d="M8 11h.01M16 11h.01M8.5 15h7M2.5 12h2M19.5 12h2" />
-            </svg>
+      <div
+        class="chat-layout"
+        :class="{ 'sidebar-collapsed': sidebarCollapsed, 'sidebar-resizing': sidebarResizing }"
+        :style="{ '--sidebar-width': sidebarWidth === null ? undefined : sidebarWidth + 'px' }"
+      >
+        <div v-if="conversationsOpen" class="sidebar-backdrop" aria-hidden="true" @click="closeConversations(true)" />
+        <div
+          v-if="!sidebarCollapsed"
+          ref="sidebarHandle"
+          class="sidebar-resize-handle"
+          role="separator"
+          tabindex="0"
+          aria-label="会话列表宽度"
+          aria-controls="conversation-sidebar"
+          aria-orientation="vertical"
+          aria-valuemin="0"
+          :aria-valuemax="SIDEBAR_MAX_WIDTH"
+          :aria-valuenow="Math.round(sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH)"
+          :aria-valuetext="sidebarWidth === null ? '默认宽度' : Math.round(sidebarWidth) + ' 像素'"
+          title="拖动调整宽度，向左拖到边缘可收起"
+          @pointerdown="startSidebarResize"
+          @pointermove="moveSidebarResize"
+          @pointerup="finishSidebarResize"
+          @lostpointercapture="cancelSidebarResize"
+          @keydown.left.prevent="resizeSidebarByKey(-24)"
+          @keydown.right.prevent="resizeSidebarByKey(24)"
+          @keydown.home.prevent="collapseSidebar"
+        />
+        <aside id="conversation-sidebar" ref="sidebarPanel" class="conversations" :class="{ 'is-open': conversationsOpen }" aria-label="会话列表">
+          <button class="new-conversation" :disabled="streaming || managing" @click="createConversation">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            新建对话
+          </button>
+          <div class="conversation-list">
+            <div v-for="item in conversations" :key="item.id" class="conversation-row">
+              <button
+                class="conversation-title"
+                :aria-current="item.id === conversationId ? 'true' : undefined"
+                :disabled="streaming || managing"
+                :title="item.title"
+                @click="openConversation(item.id)"
+              >{{ item.title }}</button>
+              <button
+                type="button"
+                class="conversation-more"
+                :aria-label="`${item.title}的会话操作`"
+                :aria-expanded="conversationActionsId === item.id"
+                :disabled="streaming || managing"
+                @click="conversationActionsId = conversationActionsId === item.id ? null : item.id"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+              </button>
+              <div
+                class="conversation-actions"
+                :class="{ 'is-open': conversationActionsId === item.id }"
+                role="group"
+                :aria-label="`${item.title}的会话操作`"
+              >
+                <button :disabled="streaming || managing" @click="renameConversation(item)">重命名</button>
+                <button :disabled="streaming || managing" @click="deleteConversation(item)">删除</button>
+              </div>
+            </div>
           </div>
-          <article :class="['message', message.role]">
-            <div class="markdown" v-html="renderMarkdown(message.content)" />
-          </article>
+          <footer class="chat-account">
+            <span class="avatar account-avatar"><SpiderAvatar /></span>
+            <span class="current-user-name" :title="currentUser">{{ currentUser }}</span>
+            <button class="secondary" :disabled="streaming || managing" @click="logout()">退出登录</button>
+          </footer>
+        </aside>
+        <div class="chat-body">
+          <button
+            v-if="sidebarCollapsed"
+            ref="sidebarRestore"
+            type="button"
+            class="sidebar-toggle sidebar-restore"
+            aria-controls="conversation-sidebar"
+            aria-expanded="false"
+            aria-label="恢复会话列表"
+            title="恢复会话列表"
+            @click="restoreSidebar"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <path d="M9 5v14" />
+            </svg>
+          </button>
+          <div ref="messagesContainer" class="messages">
+            <div v-if="!messages.length && !managing" class="empty-chat">
+              <h2>{{ conversationId ? '开始对话' : '新建或选择一个对话' }}</h2>
+              <p v-if="conversationId">可以查询 ERP 订单、仓库库存和字典。</p>
+              <button v-else type="button" class="secondary" @click="createConversation">新建对话</button>
+            </div>
+            <div v-for="(message, index) in messages" :key="index" :class="['chat-row', message.role]">
+              <div :class="['avatar', message.role]" :title="message.role === 'user' ? '我' : 'LangChain'">
+                <SpiderAvatar v-if="message.role === 'user'" />
+                <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 4V2.5M9 2.5h6" />
+                  <rect x="4.5" y="6" width="15" height="13" rx="3" />
+                  <path d="M8 11h.01M16 11h.01M8.5 15h7M2.5 12h2M19.5 12h2" />
+                </svg>
+              </div>
+              <article :class="['message', message.role]">
+                <div class="markdown" v-html="renderMarkdown(message.content)" />
+              </article>
+            </div>
+          </div>
+
+          <form class="composer" @submit.prevent="sendMessage">
+            <div class="composer-input">
+              <textarea
+                v-model="question"
+                rows="2"
+                aria-label="输入消息"
+                :disabled="streaming || managing || !conversationId"
+                placeholder="例如：DEMO-SO-002 还有多少件待出库？"
+                @keydown="handleComposerKeydown"
+              />
+              <button class="send-button" :disabled="streaming || managing || !conversationId || !question.trim()">
+                {{ streaming ? '接收中' : '发送' }}
+              </button>
+            </div>
+            <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
+          </form>
         </div>
       </div>
-
-      <form @submit.prevent="sendMessage">
-        <div class="composer">
-          <textarea
-            v-model="question"
-            :disabled="streaming"
-            placeholder="例如：DEMO-SO-002 还有多少件待出库？（Enter 发送，Shift+Enter 换行）"
-            @keydown="handleComposerKeydown"
-          />
-          <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
-        </div>
-        <button class="send-button" :disabled="streaming || !question.trim()">
-          {{ streaming ? '接收中' : '发送' }}
-        </button>
-      </form>
     </section>
   </main>
 </template>
 
 <script setup>
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import MarkdownIt from 'markdown-it'
+import SpiderAvatar from './SpiderAvatar.vue'
 
 const API_PREFIX = '/admin-api'
+const CONVERSATIONS_PATH = '/ai/langchain/conversation'
 const TOKEN_KEY = 'LANGCHAIN_ACCESS_TOKEN'
 const TENANT_KEY = 'LANGCHAIN_TENANT_ID'
+const LOGIN_ACTIVITY_KEY = 'LANGCHAIN_LOGIN_ACTIVITY'
+const LOGIN_IDLE_LIMIT = 10 * 60 * 1000
 
 const accessToken = ref(localStorage.getItem(TOKEN_KEY) || '')
 const tenantId = ref(localStorage.getItem(TENANT_KEY) || '')
+const currentUser = ref('')
 const loading = ref(false)
 const streaming = ref(false)
 const errorMessage = ref('')
 const question = ref('')
 const messages = ref([])
+const conversations = ref([])
+const conversationId = ref(null)
+const managing = ref(false)
 const messagesContainer = ref(null)
+const conversationsOpen = ref(false)
+const conversationsToggle = ref(null)
+const conversationActionsId = ref(null)
+const sidebarPanel = ref(null)
+const sidebarHandle = ref(null)
+const sidebarRestore = ref(null)
+const sidebarWidth = ref(null)
+const sidebarCollapsed = ref(false)
+const sidebarResizing = ref(false)
+const SIDEBAR_DEFAULT_WIDTH = 248
+const SIDEBAR_MIN_WIDTH = 172
+const SIDEBAR_COLLAPSE_WIDTH = 168
+const SIDEBAR_MAX_WIDTH = 480
+let sidebarResize
+let loginIdleTimer
 const markdown = new MarkdownIt({
   html: false,
   breaks: true,
@@ -126,6 +261,7 @@ async function login() {
   loading.value = true
   try {
     const id = await requestJson(`/system/tenant/get-id-by-name?name=${encodeURIComponent(loginForm.value.tenantName)}`)
+    const username = loginForm.value.username
     const token = await requestJson('/system/auth/login', {
       method: 'POST',
       headers: {
@@ -133,15 +269,23 @@ async function login() {
         'tenant-id': String(id)
       },
       body: JSON.stringify({
-        username: loginForm.value.username,
+        username,
         password: loginForm.value.password,
         captchaVerification: ''
       })
     })
     accessToken.value = token.accessToken
     tenantId.value = String(id)
+    currentUser.value = username
     localStorage.setItem(TOKEN_KEY, accessToken.value)
     localStorage.setItem(TENANT_KEY, tenantId.value)
+    localStorage.setItem(LOGIN_ACTIVITY_KEY, String(Date.now()))
+    checkLoginIdle()
+    void loadCurrentUser()
+    await manageConversations(async () => {
+      await loadConversations()
+      await showConversation(conversations.value[0]?.id)
+    })
   } catch (error) {
     errorMessage.value = error.message || '登录失败'
   } finally {
@@ -149,22 +293,226 @@ async function login() {
   }
 }
 
+async function loadCurrentUser() {
+  const token = accessToken.value
+  const profile = await requestJson('/system/user/profile/get', {
+    headers: { Authorization: `Bearer ${token}`, 'tenant-id': tenantId.value }
+  }).catch(() => null)
+  if (accessToken.value !== token || !profile) return
+  currentUser.value = profile.username?.trim() || profile.nickname?.trim() || currentUser.value
+}
+
+function conversationRequest(path, method = 'GET', body) {
+  const headers = { Authorization: `Bearer ${accessToken.value}`, 'tenant-id': tenantId.value }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  return requestJson(`${CONVERSATIONS_PATH}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body)
+  })
+}
+
+async function manageConversations(action) {
+  if (managing.value || streaming.value) return
+  managing.value = true
+  errorMessage.value = ''
+  try {
+    await action()
+  } catch (error) {
+    errorMessage.value = error.message || '会话操作失败'
+  } finally {
+    managing.value = false
+  }
+}
+
+async function loadConversations() {
+  conversations.value = await conversationRequest('/list')
+}
+
+async function showConversation(id) {
+  const history = id ? await conversationRequest(`/messages?id=${encodeURIComponent(id)}`) : []
+  conversationId.value = id ?? null
+  messages.value = history
+  question.value = ''
+  scrollMessagesToBottom()
+}
+
+function openConversation(id) {
+  if (id === conversationId.value) {
+    closeConversations(true)
+    return
+  }
+  return manageConversations(async () => {
+    await showConversation(id)
+    closeConversations(true)
+  })
+}
+
+function closeConversations(restoreFocus = false) {
+  conversationActionsId.value = null
+  if (!conversationsOpen.value) return
+  conversationsOpen.value = false
+  if (restoreFocus) conversationsToggle.value?.focus()
+}
+
+function limitSidebarWidth(width) {
+  return Math.min(width, SIDEBAR_MAX_WIDTH, Math.floor(sidebarPanel.value.parentElement.clientWidth * .45))
+}
+
+function startSidebarResize(event) {
+  if (event.button !== 0 || sidebarResize) return
+  const handle = event.currentTarget
+  handle.focus()
+  handle.setPointerCapture(event.pointerId)
+  sidebarResize = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startWidth: sidebarPanel.value.getBoundingClientRect().width,
+    previousWidth: sidebarWidth.value
+  }
+  sidebarResizing.value = true
+}
+
+function moveSidebarResize(event) {
+  if (sidebarResize?.pointerId !== event.pointerId) return
+  const width = limitSidebarWidth(sidebarResize.startWidth + event.clientX - sidebarResize.startX)
+  if (width <= SIDEBAR_COLLAPSE_WIDTH) {
+    sidebarResize = null
+    sidebarResizing.value = false
+    collapseSidebar()
+    return
+  }
+  sidebarWidth.value = width
+}
+
+function finishSidebarResize(event) {
+  if (sidebarResize?.pointerId !== event.pointerId) return
+  const { previousWidth, startX } = sidebarResize
+  moveSidebarResize(event)
+  if (!sidebarResize) return
+  sidebarResize = null
+  sidebarResizing.value = false
+  if (startX === event.clientX) {
+    sidebarWidth.value = previousWidth
+  } else {
+    sidebarWidth.value = Math.max(SIDEBAR_MIN_WIDTH, sidebarWidth.value)
+  }
+}
+
+function cancelSidebarResize(event) {
+  if (sidebarResize?.pointerId !== event.pointerId) return
+  sidebarWidth.value = sidebarResize.previousWidth
+  sidebarResize = null
+  sidebarResizing.value = false
+}
+
+function resizeSidebarByKey(delta) {
+  const width = sidebarPanel.value.getBoundingClientRect().width
+  if (delta < 0 && width <= SIDEBAR_MIN_WIDTH) {
+    collapseSidebar()
+  } else {
+    sidebarWidth.value = limitSidebarWidth(Math.max(SIDEBAR_MIN_WIDTH, width + delta))
+  }
+}
+
+function collapseSidebar() {
+  sidebarCollapsed.value = true
+  nextTick(() => sidebarRestore.value?.focus())
+}
+
+function restoreSidebar() {
+  sidebarWidth.value = null
+  sidebarCollapsed.value = false
+  nextTick(() => sidebarHandle.value?.focus())
+}
+
+function createConversation() {
+  return manageConversations(async () => {
+    const id = await conversationRequest('/create', 'POST')
+    await showConversation(id)
+    await loadConversations()
+    closeConversations(true)
+  })
+}
+
+function renameConversation(item) {
+  conversationActionsId.value = null
+  const input = window.prompt('输入新的会话名称', item.title)
+  if (input === null) return
+  const title = input.trim()
+  if (title === item.title) return
+  if (!title || title.length > 64) {
+    errorMessage.value = '请输入 1 到 64 个字符的会话名称。'
+    return
+  }
+  return manageConversations(async () => {
+    await conversationRequest('/rename', 'PUT', { id: item.id, title })
+    item.title = title
+  })
+}
+
+function deleteConversation(item) {
+  conversationActionsId.value = null
+  if (!window.confirm(`删除「${item.title}」及其聊天记录？`)) return
+  return manageConversations(async () => {
+    await conversationRequest(`/delete?id=${encodeURIComponent(item.id)}`, 'DELETE')
+    conversations.value = conversations.value.filter(conversation => conversation.id !== item.id)
+    if (conversationId.value === item.id) {
+      await showConversation()
+      await showConversation(conversations.value[0]?.id)
+    }
+  })
+}
+
+function checkLoginIdle(recordActivity = false) {
+  clearTimeout(loginIdleTimer)
+  if (!accessToken.value) return false
+
+  const lastActivity = Number(localStorage.getItem(LOGIN_ACTIVITY_KEY))
+  const now = Date.now()
+  if (now - lastActivity >= LOGIN_IDLE_LIMIT && !streaming.value && !managing.value) {
+    void logout('超过 10 分钟未操作，请重新登录。')
+    return false
+  }
+
+  if (recordActivity) {
+    localStorage.setItem(LOGIN_ACTIVITY_KEY, String(now))
+  }
+  const remaining = recordActivity ? LOGIN_IDLE_LIMIT : LOGIN_IDLE_LIMIT - (now - lastActivity)
+  if (remaining > 0) loginIdleTimer = setTimeout(checkLoginIdle, remaining)
+  return true
+}
+
+function recordLoginActivity() {
+  checkLoginIdle(true)
+}
+
+watch([streaming, managing], () => checkLoginIdle())
+onUnmounted(() => clearTimeout(loginIdleTimer))
+
+onMounted(() => {
+  if (!accessToken.value) return
+  // 已登录的旧页面首次更新时还没有活动时间，从本次打开开始计时。
+  if (!localStorage.getItem(LOGIN_ACTIVITY_KEY)) {
+    localStorage.setItem(LOGIN_ACTIVITY_KEY, String(Date.now()))
+  }
+  if (!checkLoginIdle()) return
+  void loadCurrentUser()
+  void manageConversations(async () => {
+    await loadConversations()
+    await showConversation(conversations.value[0]?.id)
+  })
+})
+
 async function sendMessage() {
   const content = question.value.trim()
-  if (!content || streaming.value) return
-
-  const history = messages.value
-    .flatMap((message, index) => message.role === 'assistant' && message.completed
-      ? [messages.value[index - 1], message]
-      : [])
-    .slice(-6)
-    .map(({ role, content }) => ({ role, content }))
+  if (!content || streaming.value || managing.value || !conversationId.value) return
 
   errorMessage.value = ''
   question.value = ''
   messages.value.push({ role: 'user', content })
-  const answer = { role: 'assistant', content: '' }
-  messages.value.push(answer)
+  messages.value.push({ role: 'assistant', content: '' })
+  const displayedAnswer = messages.value.at(-1)
   scrollMessagesToBottom()
   streaming.value = true
 
@@ -190,7 +538,7 @@ async function sendMessage() {
         Authorization: `Bearer ${accessToken.value}`,
         'tenant-id': tenantId.value
       },
-      body: JSON.stringify({ content, conversationId: null, history }),
+      body: JSON.stringify({ content, conversationId: conversationId.value }),
       async onopen(response) {
         resetIdleTimer()
         const contentType = response.headers.get('content-type') || ''
@@ -215,15 +563,15 @@ async function sendMessage() {
           chunk = JSON.parse(event.data)
         } catch {
           // 兼容将来 Python 直接返回纯文本的情况。
-          answer.content += event.data
+          displayedAnswer.content += event.data
           scrollMessagesToBottom()
           return
         }
         if (chunk?.type === 'delta' && typeof chunk.content === 'string') {
-          answer.content += chunk.content
+          displayedAnswer.content += chunk.content
           scrollMessagesToBottom()
         } else if (chunk?.type === 'done') {
-          answer.completed = Boolean(answer.content.trim())
+          displayedAnswer.completed = true
         } else if (chunk?.type === 'error') {
           throw new Error(chunk.message || 'Python Agent 处理请求失败。')
         }
@@ -233,10 +581,18 @@ async function sendMessage() {
       }
     })
     if (timedOut) {
-      errorMessage.value = '45 秒未收到聊天数据，请重试或检查 Python 服务。'
+      throw new Error('45 秒未收到聊天数据，请重试或检查 Python 服务。')
     }
+    if (!displayedAnswer.completed) {
+      throw new Error('聊天连接提前结束，请重试。')
+    }
+    await loadConversations()
   } catch (error) {
     errorMessage.value = error.message || 'LangChain 请求失败，请确认 Spring Boot 与 FastAPI 均已启动'
+    if (!displayedAnswer.completed) {
+      messages.value.splice(-2)
+      question.value = content
+    }
   } finally {
     clearTimeout(idleTimer)
     streaming.value = false
@@ -250,79 +606,455 @@ function handleComposerKeydown(event) {
   }
 }
 
-async function logout() {
-  try {
-    if (accessToken.value) {
-      await fetch(`${API_PREFIX}/system/auth/logout`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken.value}`,
-          'tenant-id': tenantId.value
-        }
-      })
-    }
-  } finally {
+async function logout(message = '') {
+  const token = accessToken.value
+  const tenant = tenantId.value
+  clearTimeout(loginIdleTimer)
+  if (localStorage.getItem(TOKEN_KEY) === token) {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(TENANT_KEY)
-    accessToken.value = ''
-    tenantId.value = ''
-    messages.value = []
-    errorMessage.value = ''
+    localStorage.removeItem(LOGIN_ACTIVITY_KEY)
+  }
+  accessToken.value = ''
+  tenantId.value = ''
+  currentUser.value = ''
+  conversationId.value = null
+  conversations.value = []
+  messages.value = []
+  question.value = ''
+  errorMessage.value = message
+  closeConversations()
+
+  if (token) {
+    await fetch(`${API_PREFIX}/system/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'tenant-id': tenant }
+    }).catch(() => {})
   }
 }
 </script>
 
 <style>
-:root { font-family: Inter, "Microsoft YaHei", sans-serif; color: #f4f7ff; background: #0d1627; }
-* { box-sizing: border-box; }
-body { min-width: 320px; margin: 0; background: #0d1627; }
-.page { min-height: 100dvh; display: grid; place-items: center; padding: 18px; background: radial-gradient(circle at 50% -30%, #263d67 0, #101b2e 42%, #0d1627 78%); }
-.card { width: min(1024px, 100%); padding: 26px; background: #17243a; border: 1px solid #2b4269; border-radius: 20px; box-shadow: 0 20px 70px #02081775; }
-.login-card { width: min(420px, 100%); }
-.login-card > button { display: block; margin-left: auto; }
-.chat-card { height: min(820px, calc(100dvh - 36px)); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-h1 { margin: 0 0 6px; color: #f6f8ff; font-size: 27px; letter-spacing: -.5px; }
-p { color: #acc1e5; margin: 4px 0; }
-label { display: grid; gap: 8px; margin: 16px 0; color: #c6d5ef; font-size: 14px; }
-input, textarea { width: 100%; border: 1px solid #3d557b; border-radius: 10px; padding: 11px 12px; color: #eef4ff; background: #101b2d; font: inherit; outline: none; }
-input:focus, textarea:focus { border-color: #76a2ff; box-shadow: 0 0 0 3px #4a7fe333; }
-textarea { display: block; min-height: 100px; padding: 14px; resize: vertical; }
-textarea::placeholder { color: #7186aa; }
-button { border: 0; border-radius: 10px; padding: 11px 20px; background: #4a7fe3; color: #fff; cursor: pointer; font: inherit; transition: background .2s, transform .2s; }
-button:hover:not(:disabled) { background: #5b90f0; transform: translateY(-1px); }
-button:disabled { opacity: .55; cursor: not-allowed; }
-.secondary { padding: 9px 13px; color: #cbd8ee; background: #2a3e5e; white-space: nowrap; }
-.chat-header { display: flex; justify-content: space-between; gap: 24px; align-items: center; padding: 26px 28px 22px; border-bottom: 1px solid #2a3e5e; }
-.messages { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 28px; background: #121e32; }
-.messages::-webkit-scrollbar { width: 9px; }
-.messages::-webkit-scrollbar-thumb { border: 2px solid #121e32; border-radius: 8px; background: #526783; }
-.chat-row { display: flex; align-items: flex-start; gap: 11px; margin: 16px 0; }
-.chat-row.user { flex-direction: row-reverse; }
-.avatar { display: grid; width: 38px; height: 38px; flex: 0 0 38px; place-items: center; border: 1px solid #6a82ad; border-radius: 12px; box-shadow: 0 3px 9px #02081742; }
-.avatar svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.avatar.user { color: #e9f1ff; background: linear-gradient(145deg, #427ded, #2856b6); }
-.avatar.assistant { color: #e9f1ff; background: linear-gradient(145deg, #516b94, #304563); }
-.message { max-width: calc(85% - 48px); padding: 12px 17px; border-radius: 8px 18px 18px 18px; color: #eff5ff; background: #293f60; box-shadow: 0 4px 10px #050b1633; }
-.message.user { border-radius: 18px 8px 18px 18px; background: #3567d4; }
-.markdown { margin-top: 0; overflow-wrap: anywhere; line-height: 1.7; }
+:root {
+  font-family: Inter, "Microsoft YaHei", system-ui, sans-serif;
+  color: #202020;
+  background: #fff;
+  --panel: #f6f6f6;
+  --header-background: #efefef;
+  --line: #e7e7e7;
+  --button-line: #545454;
+  --muted: #606060;
+  --pink: #b85376;
+  --pink-outline: #a83c65;
+  --highlight-background: #f0eeeb;
+  --gutter: clamp(16px, 4vw, 40px);
+  --reading-width: 880px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+button {
+  border: 0;
+  border-radius: 9px;
+  padding: 9px 14px;
+  background: #222;
+  color: #fff;
+  cursor: pointer;
+}
+button:disabled { cursor: default; opacity: .55; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible {
+  outline: 2px solid var(--pink);
+  outline-offset: 2px;
+}
+button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+h1 { margin: 0; font-size: 17px; font-weight: 650; }
+.brand-wordmark {
+  margin-inline-end: .14em;
+  color: var(--pink-outline);
+  font-family: "Century Gothic", "Avenir Next", "Bahnschrift", system-ui, sans-serif;
+  font-size: 1.5em;
+  font-weight: 700;
+  letter-spacing: -.07em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.page { min-height: 100dvh; }
+.page:has(.login-card) {
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--panel);
+}
+.login-card {
+  width: min(100%, 400px);
+  padding: clamp(20px, 6vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fff;
+}
+.login-card h1 { font-size: 22px; }
+.login-card p { color: var(--muted); font-size: 14px; line-height: 1.6; }
+.login-card label { display: grid; gap: 7px; margin: 16px 0; font-size: 14px; }
+.login-card input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d8d8d8;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font-size: 16px;
+}
+.login-card input:is(:autofill, :-webkit-autofill) {
+  --autofill-shadow: inset 0 0 0 3em var(--highlight-background);
+  box-shadow: var(--autofill-shadow);
+  -webkit-text-fill-color: #202020;
+}
+.login-card > button { width: 100%; margin-top: 6px; }
+
+.chat-card { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  padding: 8px var(--gutter);
+  border-bottom: 1px solid var(--line);
+  background: var(--header-background);
+}
+.chat-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.secondary, .sidebar-toggle, .new-conversation {
+  border: 1px solid var(--button-line);
+  color: #222;
+  background: #fff;
+}
+.secondary, .sidebar-toggle { white-space: nowrap; }
+.secondary, .new-conversation { border-color: #dedede; }
+.secondary { font-size: 14px; }
+.sidebar-toggle:hover {
+  border-color: #222;
+  background: #e9e9e9;
+}
+.secondary:hover:not(:disabled), .new-conversation:hover:not(:disabled) {
+  border-color: var(--pink-outline);
+  box-shadow: 0 0 0 0.5px var(--pink-outline);
+}
+.sidebar-toggle, .sidebar-backdrop, .sidebar-resize-handle { display: none; }
+
+.chat-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: min(var(--sidebar-width, var(--sidebar-default-width)), 45%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.conversations {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 10px env(safe-area-inset-bottom, 0px);
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.conversation-list { flex: 1; min-height: 0; overflow: auto; }
+.chat-account {
+  --account-control-height: 40px;
+  display: grid;
+  grid-template-columns: var(--account-control-height) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  margin-inline: -10px;
+  padding: 7px 10px;
+  border-block: 1px solid var(--line);
+  background: var(--header-background);
+}
+.avatar.account-avatar {
+  width: var(--account-control-height);
+  height: var(--account-control-height);
+  overflow: hidden;
+  border-radius: 6px;
+  color: #171717;
+  background: transparent;
+}
+.avatar.account-avatar svg { width: 100%; height: 100%; }
+.current-user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.chat-account .secondary {
+  height: var(--account-control-height);
+  line-height: 20px;
+}
+@media (min-width: 681px) {
+  .chat-header { padding-inline: 0; }
+  .chat-brand { width: var(--sidebar-default-width); justify-content: center; }
+  .chat-layout { --sidebar-motion: 220ms; transition: grid-template-columns var(--sidebar-motion) ease-out; }
+  .chat-body { position: relative; }
+  .sidebar-restore {
+    position: absolute;
+    z-index: 1;
+    top: 12px;
+    left: 12px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-color: #dedede;
+  }
+  .sidebar-restore:hover { border-color: #b7b7b7; }
+  .sidebar-restore:focus-visible, .sidebar-resize-handle:focus-visible { outline-color: #757575; }
+  .chat-layout.sidebar-collapsed { grid-template-columns: 0px minmax(0, 1fr); }
+  .sidebar-collapsed .conversations {
+    visibility: hidden;
+    interactivity: inert;
+    transition: visibility 0s var(--sidebar-motion);
+  }
+  .sidebar-collapsed .messages {
+    padding-inline: max(56px, calc((100% - var(--reading-width)) / 2));
+  }
+  .chat-layout.sidebar-resizing { cursor: col-resize; user-select: none; transition: none; }
+  .sidebar-resizing .conversations, .sidebar-collapsed .conversations { overflow: clip; }
+  .sidebar-resize-handle {
+    position: absolute;
+    z-index: 2;
+    grid-column: 1 / 2;
+    inset: 0 -6px 0 auto;
+    display: grid;
+    justify-items: center;
+    width: 12px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .sidebar-resize-handle::after {
+    width: 2px;
+    background: transparent;
+    content: "";
+  }
+  .sidebar-resize-handle:hover::after,
+  .sidebar-resize-handle:focus-visible::after,
+  .sidebar-resizing .sidebar-resize-handle::after { background: #a0a0a0; }
+}
+@media (min-width: 681px) and (prefers-reduced-motion: reduce) {
+  .chat-layout { --sidebar-motion: 0ms; }
+}
+.new-conversation {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  margin-bottom: 14px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.conversation-row { position: relative; margin-bottom: 4px; }
+.conversation-title {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  overflow: hidden;
+  color: #444;
+  background: transparent;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 14px;
+}
+.conversation-title:hover:not(:disabled) { background: #ededed; }
+.conversation-title[aria-current="true"] {
+  box-shadow: inset 2px 0 var(--pink);
+  background: #eaeaea;
+  color: #202020;
+  font-weight: 600;
+}
+.conversation-more { display: none; }
+.conversation-actions {
+  position: absolute;
+  z-index: 1;
+  inset: 50% 4px auto auto;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  transform: translateY(-50%);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 2px 6px #00000012;
+  visibility: hidden;
+}
+.conversation-row:has(:focus-visible) .conversation-actions,
+.conversation-actions.is-open { visibility: visible; }
+@media (hover: hover) {
+  .conversation-row:hover .conversation-actions { visibility: visible; }
+}
+.conversation-actions button {
+  padding: 5px 6px;
+  border-radius: 5px;
+  color: #404040;
+  background: transparent;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.conversation-actions button:hover:not(:disabled) { background: #ededed; }
+
+.chat-body { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.messages {
+  flex: 1;
+  min-height: 0;
+  padding: 16px max(var(--gutter), calc((100% - var(--reading-width)) / 2));
+  overflow-y: auto;
+  scrollbar-color: #c9c9c9 transparent;
+}
+.empty-chat {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  min-height: 100%;
+  padding: 16px 0;
+  text-align: center;
+}
+.empty-chat h2 { margin: 0; font-size: clamp(21px, 4vw, 30px); font-weight: 650; }
+.empty-chat p { margin: 0; color: var(--muted); font-size: 14px; }
+.chat-row { display: flex; align-items: flex-start; gap: 12px; margin: 16px 0 24px; }
+.chat-row.user {
+  --user-bubble: #f0f0f0;
+  flex-direction: row-reverse;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 10px;
+  color: #fff;
+  background: #262626;
+}
+.avatar svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.avatar.user {
+  overflow: hidden;
+  border-radius: 6px;
+  color: #171717;
+  background: var(--user-bubble);
+}
+.avatar.user svg { width: 100%; height: 100%; }
+.message { min-width: 0; max-width: 100%; padding: 3px 0; }
+.message.user { max-width: 85%; padding: 9px 14px; border-radius: 14px; background: var(--user-bubble); }
+.message.assistant:has(.markdown:empty)::before {
+  display: inline-block;
+  width: 18px;
+  height: 6px;
+  border-radius: 999px;
+  background: #b8b8b8;
+  content: "";
+}
+.markdown { overflow-wrap: anywhere; line-height: 1.7; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
-.markdown p { color: inherit; margin: 8px 0; }
+.markdown p, .markdown ul, .markdown ol { margin: 8px 0; }
+.markdown ul, .markdown ol { padding-inline-start: 1.4em; }
 .markdown h1, .markdown h2, .markdown h3 { margin: 12px 0 8px; font-size: 1.1em; }
-.markdown ul, .markdown ol { margin: 8px 0; padding-left: 22px; }
-.markdown li + li { margin-top: 4px; }
-.markdown code { padding: 2px 5px; border-radius: 4px; background: #192b46; color: #c8dcff; font-family: Consolas, monospace; }
-.message.user .markdown code { background: #2954ac; color: #f2f6ff; }
-.markdown pre { overflow-x: auto; padding: 10px; border-radius: 6px; background: #0d1727; color: #e5edf9; }
-.markdown pre code { padding: 0; background: transparent; color: inherit; }
-.markdown table { width: 100%; margin: 10px 0; border-collapse: collapse; font-size: 14px; }
-.markdown th, .markdown td { padding: 7px; border: 1px solid #506889; text-align: left; }
-.markdown th { background: #203651; }
-.markdown a { color: #91b5ff; }
-form { display: flex; align-items: flex-end; gap: 12px; padding: 18px 20px 20px; background: #17243a; }
-.error { color: #ff9b9b; font-size: 14px; }
-.composer { flex: 1; min-width: 0; }
-.composer .error { margin: 6px 0 0; }
-.send-button { min-width: 86px; margin-bottom: 0; background: #4b7ee6; }
-@media (max-width: 760px) { .page { padding: 0; } .card, .chat-card { height: 100dvh; border-radius: 0; } .chat-header { align-items: flex-start; flex-direction: column; padding: 20px; } .messages { padding: 16px; } form { gap: 8px; padding: 14px 16px; } .send-button { min-width: 80px; padding-right: 14px; padding-left: 14px; } }
+.markdown code { padding: 2px 5px; border-radius: 4px; background: #ededed; font-family: Consolas, monospace; }
+.markdown pre { overflow-x: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f6f6f6; }
+.markdown pre code { padding: 0; background: transparent; }
+.markdown img { max-width: 100%; height: auto; }
+.markdown table { display: block; max-width: 100%; overflow-x: auto; margin: 10px 0; border-collapse: collapse; font-size: 14px; }
+.markdown th, .markdown td { padding: 7px 10px; border: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.markdown th { background: #f4f4f4; }
+.markdown a { color: inherit; text-underline-offset: 3px; }
+
+.composer {
+  width: min(calc(100% - 2 * var(--gutter)), var(--reading-width));
+  margin: 0 auto;
+  padding: 8px 0 max(16px, env(safe-area-inset-bottom));
+}
+.composer-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid #d8d8d8;
+  border-radius: 16px;
+  background: #fff;
+}
+.login-card input:focus,
+.composer-input:focus-within {
+  border-color: var(--pink-outline);
+  outline: none;
+  box-shadow: 0 0 0 0.5px var(--pink-outline), var(--autofill-shadow, 0 0 0 transparent);
+}
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.composer textarea:focus-visible { outline: none; }
+.composer textarea::placeholder { color: #707070; }
+.send-button { min-width: 64px; white-space: nowrap; font-size: 14px; }
+.send-button:hover:not(:disabled) { background: #414141; }
+.send-button:disabled { background: #ededed; color: #595959; opacity: 1; }
+.error, .login-card .error { color: #93415e; font-size: 14px; overflow-wrap: anywhere; }
+.composer .error { max-height: 15dvh; overflow: auto; margin: 6px 0 0; }
+
+@media (max-width: 680px) {
+  .chat-header { min-height: 52px; }
+  .sidebar-toggle { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; }
+  .sidebar-toggle.sidebar-restore { display: none; }
+  .chat-layout { grid-template-columns: minmax(0, 1fr); }
+  .sidebar-backdrop { position: absolute; z-index: 2; inset: 0; display: block; background: #0005; }
+  .conversations {
+    position: absolute;
+    z-index: 3;
+    inset: 0 auto 0 0;
+    display: none;
+    width: min(82%, 280px);
+  }
+  .conversations.is-open { display: flex; }
+  .conversations.is-open + .chat-body { interactivity: inert; pointer-events: none; }
+  .chat-row { gap: 8px; }
+  .avatar { width: 26px; height: 26px; flex-basis: 26px; border-radius: 8px; }
+  .avatar svg { width: 16px; height: 16px; }
+  .message.user { max-width: calc(100% - 44px); }
+}
+
+@media (hover: none) {
+  .conversation-title { padding-right: 45px; }
+  .conversation-more {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    padding: 0;
+    color: #555;
+    background: transparent;
+  }
+  .conversation-more svg { stroke-width: 2.5; }
+  .conversation-actions { right: 42px; }
+}
 </style>
