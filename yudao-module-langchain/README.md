@@ -1,21 +1,22 @@
 # myAgent · Java 接入模块
 
-这个模块把 Vue 聊天验证台接入 Python Agent。它接收聊天消息和最近三轮对话，转发登录令牌与租户 ID，并把 Python 返回的回答流式传回前端。
+这个模块负责 Vue 聊天页和 Python Agent 之间的通信。Spring Boot 使用当前用户和租户识别会话，读取该会话最近三轮已完成的问答，再和新问题一起交给 Python。Python 返回的内容通过 SSE 流式传给 Vue。完整问答在收到 `done` 后写入 MySQL。
 
 ## 请求链路
 
-Vue 聊天验证台 → 芋道 Java 接口 → Python FastAPI → LangGraph Agent
+Vue 聊天页 → 芋道 Java 接口 → Python FastAPI → LangGraph Agent
 
-查询订单时，Python Agent 再调用芋道 ERP 的只读接口，获取 MySQL 中的订单和库存数据。回复经 Java 接口流式返回 Vue。
+查询订单时，Python Agent 调用芋道 ERP 的只读接口，获取 MySQL 中的订单与库存数据。回复经 Java 流式返回 Vue。
 
 ## 从哪读代码
 
-1. `LangChainController.java` 接收前端的流式聊天请求。
-2. `LangChainService.java` 将聊天请求交给 Python 客户端。
-3. `LangChainClient.java` 调用 FastAPI 的 `/agent/chat/stream`，转发请求并读取流式响应。
+- `LangChainController.java` 接收聊天请求，提供会话列表、历史消息、新建、重命名和删除接口。
+- `LangChainService.java` 读取会话上下文，转发流式回答，并在回答完成后保存本轮问答。
+- `LangChainConversationService.java` 按用户和租户查询会话及历史，使用 [会话建表 SQL](../sql/mysql/langchain-chat-memory.sql) 初始化数据表。
+- `LangChainClient.java` 调用 FastAPI 的 `/agent/chat/stream`，转发登录令牌和租户 ID。
 
 ## 演示场景
 
-询问「DEMO-SO-002 在演示仓库够发吗？」。Agent 查到缺 3 件，先询问是否查备用仓。用户回复「查」后，Agent 查询备用仓库存，给出能否补足以及补足后的预计剩余库存。
+询问「DEMO-SO-002 在演示仓库够发吗？」。Agent 查到预计缺 3 件，先问是否查备用仓。回复「查」后，Agent 会核对备用仓能否补足缺口，以及补足后的预计剩余库存。
 
-[Python Agent 项目](https://github.com/GLWTL/myAgent) · [Vue 聊天验证台](../yudao-ui/yudao-ui-langchain-vue3) · [ERP 演示数据](../sql/mysql/erp-order-stock-demo.sql)
+[项目首页](../README.md) · [Python Agent 项目](https://github.com/GLWTL/myAgent) · [Vue 聊天页](../yudao-ui/yudao-ui-langchain-vue3/README.md) · [ERP 演示数据](../sql/mysql/erp-order-stock-demo.sql)

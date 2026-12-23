@@ -1,25 +1,23 @@
-# LangChain Vue3 验证台
+# myAgent 智能助手 · Vue 前端
 
-这是独立于管理端的最小 Vue3 测试页面，仅验证以下链路：
-
-```text
-登录 → Spring Boot → Python / LangChain → 流式回答
-```
+独立的 Vue 3 聊天页，使用芋道账号登录，支持会话管理、历史消息和流式回答。
 
 ## 启动
 
+准备 Node.js（满足 [package.json](package.json) 的版本要求）和 pnpm，然后在仓库根目录运行：
+
 ```powershell
-cd E:\project\ruoyi-vue-pro-master-jdk17\yudao-ui\yudao-ui-langchain-vue3
+cd yudao-ui/yudao-ui-langchain-vue3
 pnpm install
 pnpm dev
 ```
 
-浏览器打开 `http://127.0.0.1:5174`。
+[打开本地聊天页](http://127.0.0.1:5174)。
 
 ## 前置条件
 
-1. Spring Boot 已启动在 `http://127.0.0.1:48080`。
-2. `application-local.yaml` 已设置 `yudao.langchain.enable: true`。
-3. FastAPI 已启动并提供 `POST /agent/chat/stream`。
+1. Spring Boot 正在 `127.0.0.1:48080` 运行，`application-local.yaml` 已设置 `yudao.langchain.enable: true`。
+2. MySQL 已导入 [会话建表 SQL](../../sql/mysql/langchain-chat-memory.sql)，并准备好可用于登录的芋道账号。
+3. Python FastAPI 正在运行，并提供 `POST /agent/chat/stream`。
 
-Vite 会将 `/admin-api` 自动转发到本机 Spring Boot，因此浏览器不会直接访问 Python。
+Vite 将 `/admin-api` 转发给本机 Spring Boot。Java 负责会话持久化及 Python 转发。完整的依赖和演示步骤见 [项目首页](../../README.md)。

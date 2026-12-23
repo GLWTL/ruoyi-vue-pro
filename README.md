@@ -1,3 +1,51 @@
+# myAgent 智能助手
+
+myAgent 是基于芋道 ERP 的自然语言订单与库存查询应用。用户可以用订单号查询待出库量，再核对仓库账面库存。演示仓库供货不足时，助手会先说明差多少，等用户确认后才查备用仓库，并据此判断当前缺口能否补足。
+
+## 功能与架构
+
+- **聊天与会话**：Vue 3 聊天页支持流式回答、新建会话、重命名和删除。已完成的问答保存在 MySQL，重新登录后可继续原会话。Java 每次只给 Agent 提供当前会话最近三轮问答。
+- **ERP 实时查询**：Python Agent 通过 Java 的只读 ERP 接口查询订单和库存，按当前仓优先供货、备用仓补足缺口的规则生成回答。
+- **知识库问答**：Python 使用 Milvus 检索业务手册，适用于字典和 ERP 操作规则等说明类问题。
+
+```text
+Vue 3 ──聊天请求──> Spring Boot ──转发及最近三轮──> Python FastAPI / LangGraph
+                       │                                  │
+                       └── MySQL 保存会话                  ├── Milvus 检索手册
+                                                          └── Spring Boot ERP 接口读取订单和库存
+```
+
+[Java 接入模块](yudao-module-langchain/README.md) · [Vue 前端](yudao-ui/yudao-ui-langchain-vue3/README.md) · [Python Agent 仓库](https://github.com/GLWTL/myAgent)
+
+## 本地运行
+
+1. **准备 MySQL 和 Redis。** 在新的 MySQL 演示库中先导入 [芋道基础 SQL](sql/mysql/ruoyi-vue-pro.sql)，再导入 [会话建表 SQL](sql/mysql/langchain-chat-memory.sql) 和 [ERP 演示数据](sql/mysql/erp-order-stock-demo.sql)。已有芋道数据库时，无需重导基础 SQL。
+2. **启动 Milvus 和 Python。** 按 [Python 仓库 README](https://github.com/GLWTL/myAgent#readme) 安装依赖、配置本地 `.env`、导入手册并启动 FastAPI。默认连接本机 Milvus `127.0.0.1:19530`，FastAPI 监听 `127.0.0.1:8000`。
+3. **启动 Java。** 使用 JDK 17 导入 Maven 工程，在本地配置 MySQL 和 Redis，以 `local` 配置运行 `yudao-server` 的 `YudaoServerApplication`。Spring Boot 默认监听 `48080`，通过 `yudao.langchain` 配置连接 FastAPI。
+4. **启动 Vue。** 在仓库根目录运行以下命令，用本地芋道账号登录聊天页。
+
+```powershell
+cd yudao-ui/yudao-ui-langchain-vue3
+pnpm install
+pnpm dev
+```
+
+[打开本地聊天页](http://127.0.0.1:5174)
+
+## 演示
+
+| 输入 | 预期结果 |
+| --- | --- |
+| `DEMO-SO-002 在演示仓库够发吗？` | 演示商品 B 待出库 6 件，演示仓库账面库存 3 件，预计缺 3 件。助手询问是否查备用仓。 |
+| `查` | 沿用原订单，查询备用仓库。账面库存 8 件，补足 3 件后预计剩 5 件。 |
+| `什么是字典类型？` | 从业务手册检索定义。 |
+
+ERP 返回的是账面库存，演示中的结论用于判断预估缺口。
+
+## 上游项目说明
+
+本分支基于开源项目 [ruoyi-vue-pro](https://github.com/YunaiV/ruoyi-vue-pro) 扩展，沿用仓库的 [MIT 许可证](LICENSE)。以下为原项目说明。
+
 <p align="center">
  <img src="https://img.shields.io/badge/Spring%20Boot-3.5.15-blue.svg" alt="Downloads">
  <img src="https://img.shields.io/badge/Vue-3.2-blue.svg" alt="Downloads">
