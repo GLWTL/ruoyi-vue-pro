@@ -8,15 +8,20 @@ Vue 聊天页 → 芋道 Java 接口 → Python FastAPI → LangGraph Agent
 
 查询订单时，Python Agent 调用芋道 ERP 的只读接口，获取 MySQL 中的订单与库存数据。回复经 Java 流式返回 Vue。
 
+修改订购量时，Python Agent 先展示订单号、商品名称和修改前后的数量。用户在同一会话回复「确定」后，Agent 使用当前用户的登录身份调用 `PUT /admin-api/erp/sale-order/update-item-quantity`。ERP 后端校验查询和修改权限、订单审核状态及原订购量，通过后保存指定明细并重新计算订单金额。回复「取消」可以放弃本次修改。
+
 ## 从哪读代码
 
 - `LangChainController.java` 接收聊天请求，提供会话列表、历史消息、新建、重命名和删除接口。
 - `LangChainService.java` 读取会话上下文，转发流式回答，并在回答完成后保存本轮问答。
 - `LangChainConversationService.java` 按用户和租户查询会话及历史，使用 [会话建表 SQL](../sql/mysql/langchain-chat-memory.sql) 初始化数据表。
 - `LangChainClient.java` 调用 FastAPI 的 `/agent/chat/stream`，转发登录令牌和租户 ID。
+- `ErpSaleOrderController.java` 位于 ERP 模块，提供修改单条销售订单明细订购量的接口。
 
 ## 演示场景
 
 询问「DEMO-SO-002 在演示仓库够发吗？」。Agent 查到预计缺 3 件，先问是否查备用仓。回复「查」后，Agent 会核对备用仓能否补足缺口，以及补足后的预计剩余库存。
+
+选一张未审核的订单，问「把这张订单里的某个商品订购量改为 2 件」。核对预览后回复「确定」，再查询订单明细确认新数量。
 
 [项目首页](../README.md) · [Python Agent 项目](https://github.com/GLWTL/myAgent) · [Vue 聊天页](../yudao-ui/yudao-ui-langchain-vue3/README.md) · [ERP 演示数据](../sql/mysql/erp-order-stock-demo.sql)
