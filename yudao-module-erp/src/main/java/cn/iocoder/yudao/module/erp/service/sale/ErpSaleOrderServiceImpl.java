@@ -5,6 +5,7 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderItemQuantityReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.product.ErpProductDO;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
 import static cn.iocoder.yudao.module.erp.enums.ErrorCodeConstants.*;
 
@@ -96,8 +98,11 @@ public class ErpSaleOrderServiceImpl implements ErpSaleOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateSaleOrder(ErpSaleOrderSaveReqVO updateReqVO) {
-        // 1.1 校验存在
-        ErpSaleOrderDO saleOrder = validateSaleOrderExists(updateReqVO.getId());
+        saveSaleOrder(lockSaleOrder(updateReqVO.getId()), updateReqVO);
+    }
+
+    // Both update paths hold the order lock until the order and its lines are saved.
+    private void saveSaleOrder(ErpSaleOrderDO saleOrder, ErpSaleOrderSaveReqVO updateReqVO) {
         if (ErpAuditStatus.APPROVE.getStatus().equals(saleOrder.getStatus())) {
             throw exception(SALE_ORDER_UPDATE_FAIL_APPROVE, saleOrder.getNo());
         }
@@ -120,6 +125,46 @@ public class ErpSaleOrderServiceImpl implements ErpSaleOrderService {
         saleOrderMapper.updateById(updateObj);
         // 2.2 更新订单项
         updateSaleOrderItemList(updateReqVO.getId(), saleOrderItems);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateSaleOrderItemQuantity(ErpSaleOrderItemQuantityReqVO reqVO) {
+        ErpSaleOrderDO order = lockSaleOrder(reqVO.orderId());
+        if (!ErpAuditStatus.PROCESS.getStatus().equals(order.getStatus())) {
+            throw exception(SALE_ORDER_UPDATE_FAIL_APPROVE, order.getNo());
+        }
+        List<ErpSaleOrderItemDO> items = saleOrderItemMapper.selectListByOrderId(order.getId());
+        ErpSaleOrderItemDO target = items.stream()
+                .filter(item -> reqVO.itemId().equals(item.getId()) && reqVO.productId().equals(item.getProductId()))
+                .findFirst()
+                .orElseThrow(() -> invalidParamException("商品明细已变化，请重新查询订单"));
+        if (target.getCount().compareTo(reqVO.expectedQuantity()) != 0) {
+            throw invalidParamException("订购量已变化，请重新查询并确认");
+        }
+        if (target.getOutCount() != null && target.getOutCount().compareTo(reqVO.quantity()) > 0) {
+            throw invalidParamException("订购量不能小于已出库量");
+        }
+        if (target.getCount().compareTo(reqVO.quantity()) == 0) {
+            return;
+        }
+        List<ErpSaleOrderSaveReqVO.Item> updatedItems = BeanUtils.toBean(items, ErpSaleOrderSaveReqVO.Item.class);
+        for (ErpSaleOrderSaveReqVO.Item item : updatedItems) {
+            if (reqVO.itemId().equals(item.getId())) {
+                item.setCount(reqVO.quantity());
+            }
+        }
+        ErpSaleOrderSaveReqVO update = BeanUtils.toBean(order, ErpSaleOrderSaveReqVO.class);
+        update.setItems(updatedItems);
+        saveSaleOrder(order, update);
+    }
+
+    private ErpSaleOrderDO lockSaleOrder(Long orderId) {
+        ErpSaleOrderDO order = saleOrderMapper.selectByIdForUpdate(orderId);
+        if (order == null) {
+            throw exception(SALE_ORDER_NOT_EXISTS);
+        }
+        return order;
     }
 
     private void calculateTotalPrice(ErpSaleOrderDO saleOrder, List<ErpSaleOrderItemDO> saleOrderItems) {

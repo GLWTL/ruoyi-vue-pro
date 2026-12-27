@@ -10,6 +10,7 @@ import cn.iocoder.yudao.framework.common.util.collection.MapUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
 import cn.iocoder.yudao.module.erp.controller.admin.product.vo.product.ErpProductRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderItemQuantityReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderSaveReqVO;
@@ -72,6 +73,14 @@ public class ErpSaleOrderController {
     @PreAuthorize("@ss.hasPermission('erp:sale-order:update')")
     public CommonResult<Boolean> updateSaleOrder(@Valid @RequestBody ErpSaleOrderSaveReqVO updateReqVO) {
         saleOrderService.updateSaleOrder(updateReqVO);
+        return success(true);
+    }
+
+    @PutMapping("/update-item-quantity")
+    @Operation(summary = "修改未审核销售订单的一条商品明细数量")
+    @PreAuthorize("@ss.hasPermission('erp:sale-order:query') and @ss.hasPermission('erp:sale-order:update')")
+    public CommonResult<Boolean> updateSaleOrderItemQuantity(@Valid @RequestBody ErpSaleOrderItemQuantityReqVO reqVO) {
+        saleOrderService.updateSaleOrderItemQuantity(reqVO);
         return success(true);
     }
 

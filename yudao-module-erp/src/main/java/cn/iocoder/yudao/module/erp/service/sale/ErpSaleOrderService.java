@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.service.sale;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderItemQuantityReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.order.ErpSaleOrderSaveReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpSaleOrderDO;
@@ -18,6 +19,8 @@ import java.util.Map;
  * @author 芋道源码
  */
 public interface ErpSaleOrderService {
+
+    void updateSaleOrderItemQuantity(@Valid ErpSaleOrderItemQuantityReqVO reqVO);
 
     /**
      * 创建销售订单
