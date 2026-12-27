@@ -2,8 +2,7 @@
   <main class="page">
     <section v-if="!accessToken" class="login-card">
       <h1><span class="brand-wordmark">myAgent</span> 智能助手</h1>
-      <p>使用本系统账号登录；Token 和租户编号仅保存在当前浏览器。</p>
-
+      <p>使用本系统账号登录；在公共设备上使用后请务必及时退出登录。</p>
       <label>
         租户名称
         <input v-model.trim="loginForm.tenantName" autocomplete="organization" placeholder="例如：芋道源码" />
@@ -139,8 +138,13 @@
           </button>
           <div ref="messagesContainer" class="messages">
             <div v-if="!messages.length && !managing" class="empty-chat">
-              <h2>{{ conversationId ? '开始对话' : '新建或选择一个对话' }}</h2>
-              <p v-if="conversationId">可以查询 ERP 订单、仓库库存和字典。</p>
+              <h2>
+                {{ conversationId ? '开始对话' : '新建或选择一个对话' }}
+                <svg v-if="conversationId" class="empty-chat-star" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 0 7.8 4.2 12 6 7.8 7.8 6 12 4.2 7.8 0 6 4.2 4.2Z" />
+                </svg>
+              </h2>
+              <p v-if="conversationId">查订单、核对库存，也能从业务手册里找答案</p>
               <button v-else type="button" class="secondary" @click="createConversation">新建对话</button>
             </div>
             <div v-for="(message, index) in messages" :key="index" :class="['chat-row', message.role]">
@@ -165,7 +169,7 @@
                 rows="2"
                 aria-label="输入消息"
                 :disabled="streaming || managing || !conversationId"
-                placeholder="例如：DEMO-SO-002 还有多少件待出库？"
+                placeholder="使用 myAgent 让工作提效..."
                 @keydown="handleComposerKeydown"
               />
               <button class="send-button" :disabled="streaming || managing || !conversationId || !question.trim()">
@@ -725,7 +729,6 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
 .chat-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   min-height: 58px;
   padding: 8px var(--gutter);
@@ -923,7 +926,15 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
   padding: 16px 0;
   text-align: center;
 }
-.empty-chat h2 { margin: 0; font-size: clamp(21px, 4vw, 30px); font-weight: 650; }
+.empty-chat h2 { position: relative; margin: 0; font-size: clamp(21px, 4vw, 30px); font-weight: 500; }
+.empty-chat-star {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-end: -13px;
+  width: 13px;
+  height: 13px;
+  fill: var(--pink-outline);
+}
 .empty-chat p { margin: 0; color: var(--muted); font-size: 14px; }
 .chat-row { display: flex; align-items: flex-start; gap: 12px; margin: 16px 0 24px; }
 .chat-row.user {
@@ -1014,7 +1025,11 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
   line-height: 1.4;
 }
 .composer textarea:focus-visible { outline: none; }
-.composer textarea::placeholder { color: #707070; }
+.composer textarea::placeholder {
+  color: #525252;
+  font-size: 13px;
+  opacity: .64;
+}
 .send-button { min-width: 64px; white-space: nowrap; font-size: 14px; }
 .send-button:hover:not(:disabled) { background: #414141; }
 .send-button:disabled { background: #ededed; color: #595959; opacity: 1; }
