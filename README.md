@@ -6,6 +6,7 @@ myAgent 是基于芋道 ERP 的自然语言订单与库存查询应用。用户�
 
 - **聊天与会话**：Vue 3 聊天页支持流式回答、新建会话、重命名和删除。已完成的问答保存在 MySQL，重新登录后可继续原会话。Java 每次只给 Agent 提供当前会话最近三轮问答。
 - **ERP 实时查询**：Python Agent 通过 Java 的只读 ERP 接口查询订单和库存，按当前仓优先供货、备用仓补足缺口的规则生成回答。
+- **订单截图查询**：在聊天页上传最多两张截图，由 Python 使用 PaddleOCR 提取单号并在 ERP 中核验。截图随用户消息保存，可在原页面放大查看。
 - **知识库问答**：Python 使用 Milvus 检索业务手册，适用于字典和 ERP 操作规则等说明类问题。
 
 ```text
@@ -19,8 +20,8 @@ Vue 3 ──聊天请求──> Spring Boot ──转发及最近三轮──> P
 
 ## 本地运行
 
-1. **准备 MySQL 和 Redis。** 在新的 MySQL 演示库中先导入 [芋道基础 SQL](sql/mysql/ruoyi-vue-pro.sql)，再导入 [会话建表 SQL](sql/mysql/langchain-chat-memory.sql) 和 [ERP 演示数据](sql/mysql/erp-order-stock-demo.sql)。已有芋道数据库时，无需重导基础 SQL。
-2. **启动 Milvus 和 Python。** 按 [Python 仓库 README](https://github.com/GLWTL/myAgent#readme) 安装依赖、配置本地 `.env`、导入手册并启动 FastAPI。默认连接本机 Milvus `127.0.0.1:19530`，FastAPI 监听 `127.0.0.1:8000`。
+1. **准备 MySQL 和 Redis。** 在新的 MySQL 演示库中先导入 [芋道基础 SQL](sql/mysql/ruoyi-vue-pro.sql)，再导入 [会话建表 SQL](sql/mysql/langchain-chat-memory.sql) 和 [ERP 演示数据](sql/mysql/erp-order-stock-demo.sql)。已有芋道数据库时，无需重导基础 SQL；已有会话库可重新执行会话建表 SQL 补齐截图附表。
+2. **启动 Milvus 和 Python。** 按 [Python 仓库 README](https://github.com/GLWTL/myAgent#readme) 安装依赖、配置本地 `.env`、导入手册并启动 FastAPI。默认连接本机 Milvus `127.0.0.1:19530`，FastAPI 监听 `127.0.0.1:8000`。使用截图查询时，在 Python 项目中额外安装 `requirements-ocr.txt` 里的依赖。
 3. **启动 Java。** 使用 JDK 17 导入 Maven 工程，在本地配置 MySQL 和 Redis，以 `local` 配置运行 `yudao-server` 的 `YudaoServerApplication`。Spring Boot 默认监听 `48080`，通过 `yudao.langchain` 配置连接 FastAPI。
 4. **启动 Vue。** 在仓库根目录运行以下命令，用本地芋道账号登录聊天页。
 
@@ -38,6 +39,7 @@ pnpm dev
 | --- | --- |
 | `DEMO-SO-002 在演示仓库够发吗？` | 演示商品 B 待出库 6 件，演示仓库账面库存 3 件，预计缺 3 件。助手询问是否查备用仓。 |
 | `查` | 沿用原订单，查询备用仓库。账面库存 8 件，补足 3 件后预计剩 5 件。 |
+| 上传有 `DEMO-SO-002` 的截图，问「这单够发吗？」 | 核验单号后查询实时库存。多个单号可一起核查。 |
 | `什么是字典类型？` | 从业务手册检索定义。 |
 
 ERP 返回的是账面库存，演示中的结论用于判断预估缺口。

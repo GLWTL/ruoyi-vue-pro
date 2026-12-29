@@ -11,12 +11,17 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
 
 @Service
 public class LangChainConversationService {
 
     public record Owner(long tenantId, long userId) {}
     public record Conversation(String id, String title) {}
+    public record AttachmentRef(String turnId, int position) {}
+    public record ChatAttachment(String contentType, byte[] data) {}
+    public record ConversationMessage(String role, String content, List<AttachmentRef> attachments) {}
+    private record ChatTurn(String id, String question, String answer, int attachmentCount) {}
 
     @Resource
     private JdbcTemplate jdbc;
@@ -43,15 +48,29 @@ public class LangChainConversationService {
                 owner.tenantId(), owner.userId());
     }
 
-    public List<HistoryMessage> messages(Owner owner, long id) {
-        return readMessages(owner, id, false);
+    public List<ConversationMessage> messages(Owner owner, long id) {
+        List<ConversationMessage> messages = new ArrayList<>();
+        for (ChatTurn turn : readTurns(owner, id, false)) {
+            List<AttachmentRef> attachments = IntStream.range(0, turn.attachmentCount())
+                    .mapToObj(position -> new AttachmentRef(turn.id(), position)).toList();
+            messages.add(new ConversationMessage("user", turn.question(), attachments));
+            messages.add(new ConversationMessage("assistant", turn.answer(), List.of()));
+        }
+        return messages;
     }
 
     public List<HistoryMessage> recentHistory(Owner owner, long id) {
-        return readMessages(owner, id, true);
+        List<ChatTurn> turns = readTurns(owner, id, true);
+        List<HistoryMessage> messages = new ArrayList<>();
+        for (int index = turns.size() - 1; index >= 0; index--) {
+            ChatTurn turn = turns.get(index);
+            messages.add(new HistoryMessage("user", turn.question()));
+            messages.add(new HistoryMessage("assistant", turn.answer()));
+        }
+        return messages;
     }
 
-    private List<HistoryMessage> readMessages(Owner owner, long id, boolean recent) {
+    private List<ChatTurn> readTurns(Owner owner, long id, boolean recent) {
         Integer exists = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM langchain_conversation
                 WHERE id = ? AND tenant_id = ? AND user_id = ?
@@ -59,20 +78,26 @@ public class LangChainConversationService {
         if (exists == null || exists == 0) {
             throw missingConversation();
         }
-        String query = """
-                SELECT t.question, t.answer FROM langchain_chat_turn t
+        String count = recent ? "0" : "(SELECT COUNT(*) FROM langchain_chat_attachment a WHERE a.turn_id = t.id)";
+        String query = "SELECT t.id, t.question, t.answer, " + count + " AS attachment_count " + """
+                FROM langchain_chat_turn t
                 JOIN langchain_conversation c ON c.id = t.conversation_id
                 WHERE c.id = ? AND c.tenant_id = ? AND c.user_id = ?
                 """ + (recent ? " ORDER BY t.id DESC LIMIT 3" : " ORDER BY t.id");
-        List<List<HistoryMessage>> turns = jdbc.query(query, (row, index) -> List.of(
-                        new HistoryMessage("user", row.getString("question")),
-                        new HistoryMessage("assistant", row.getString("answer"))),
+        return jdbc.query(query, (row, index) -> new ChatTurn(row.getString("id"),
+                        row.getString("question"), row.getString("answer"), row.getInt("attachment_count")),
                 id, owner.tenantId(), owner.userId());
-        List<HistoryMessage> messages = new ArrayList<>();
-        for (int index = 0; index < turns.size(); index++) {
-            messages.addAll(turns.get(recent ? turns.size() - 1 - index : index));
-        }
-        return messages;
+    }
+
+    public ChatAttachment attachment(Owner owner, long turnId, int position) {
+        return jdbc.query("""
+                SELECT a.content_type, a.content FROM langchain_chat_attachment a
+                JOIN langchain_chat_turn t ON t.id = a.turn_id
+                JOIN langchain_conversation c ON c.id = t.conversation_id
+                WHERE a.turn_id = ? AND a.position = ? AND c.tenant_id = ? AND c.user_id = ?
+                """, (row, index) -> new ChatAttachment(row.getString("content_type"), row.getBytes("content")),
+                turnId, position, owner.tenantId(), owner.userId()).stream().findFirst()
+                .orElseThrow(() -> new ServiceException(404, "截图不存在或已删除"));
     }
 
     public void delete(Owner owner, long id) {
@@ -90,7 +115,7 @@ public class LangChainConversationService {
     }
 
     @Transactional
-    public void saveTurn(Owner owner, long id, String question, String answer) {
+    public void saveTurn(Owner owner, long id, String question, String answer, List<ChatAttachment> images) {
         String title = question.strip();
         title = title.substring(0, title.offsetByCodePoints(0, Math.min(24, title.codePointCount(0, title.length()))));
         // Lock the parent before inserting so deletion cannot leave an orphan turn.
@@ -100,8 +125,21 @@ public class LangChainConversationService {
                 """, Long.class, id, owner.tenantId(), owner.userId()).isEmpty()) {
             throw missingConversation();
         }
-        jdbc.update("INSERT INTO langchain_chat_turn (conversation_id, question, answer) VALUES (?, ?, ?)",
-                id, question, answer);
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            var statement = connection.prepareStatement(
+                    "INSERT INTO langchain_chat_turn (conversation_id, question, answer) VALUES (?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS);
+            statement.setLong(1, id);
+            statement.setString(2, question);
+            statement.setString(3, answer);
+            return statement;
+        }, keys);
+        for (int position = 0; position < images.size(); position++) {
+            ChatAttachment image = images.get(position);
+            jdbc.update("INSERT INTO langchain_chat_attachment (turn_id, position, content_type, content) VALUES (?, ?, ?, ?)",
+                    keys.getKey().longValue(), position, image.contentType(), image.data());
+        }
         jdbc.update("""
                 UPDATE langchain_conversation
                 SET title = COALESCE(title, ?), updated_at = CURRENT_TIMESTAMP(3)

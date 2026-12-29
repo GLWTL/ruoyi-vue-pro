@@ -16,3 +16,13 @@ CREATE TABLE IF NOT EXISTS langchain_chat_turn (
     CONSTRAINT fk_langchain_turn_conversation
         FOREIGN KEY (conversation_id) REFERENCES langchain_conversation (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS langchain_chat_attachment (
+    turn_id BIGINT NOT NULL,
+    position TINYINT UNSIGNED NOT NULL,
+    content_type VARCHAR(32) NOT NULL,
+    content MEDIUMBLOB NOT NULL,
+    PRIMARY KEY (turn_id, position),
+    CONSTRAINT fk_langchain_attachment_turn
+        FOREIGN KEY (turn_id) REFERENCES langchain_chat_turn (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

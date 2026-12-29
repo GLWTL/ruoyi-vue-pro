@@ -1,6 +1,6 @@
 # myAgent 智能助手 · Vue 前端
 
-独立的 Vue 3 聊天页，使用芋道账号登录，支持会话管理、历史消息和流式回答。
+独立的 Vue 3 聊天页，使用芋道账号登录，支持会话管理、流式回答和订单截图查询。
 
 ## 启动
 
@@ -20,4 +20,8 @@ pnpm dev
 2. MySQL 已导入 [会话建表 SQL](../../sql/mysql/langchain-chat-memory.sql)，并准备好可用于登录的芋道账号。
 3. Python FastAPI 正在运行，并提供 `POST /agent/chat/stream`。
 
-Vite 将 `/admin-api` 转发给本机 Spring Boot。Java 负责会话持久化及 Python 转发。完整的依赖和演示步骤见 [项目首页](../../README.md)。
+## 截图查询
+
+点击输入框左下角的「＋」，选择最多两张 PNG 或 JPEG 截图，每张不超过 2 MB。发送时可以附上「这单够发吗？」或「这些订单一起发，库存够吗？」。截图随消息展示，点击可在当前页面放大；回复完成后，刷新或重新打开会话还可以查看。
+
+Vite 将 `/admin-api` 转发给本机 Spring Boot。截图识别需要在 Python 环境中安装 OCR 依赖，完整步骤见 [Python 项目](https://github.com/GLWTL/myAgent#readme) 和 [项目首页](../../README.md)。

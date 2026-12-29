@@ -157,22 +157,49 @@
                 </svg>
               </div>
               <article :class="['message', message.role]">
+                <div v-if="message.attachments?.length" class="message-attachments">
+                  <ChatAttachment
+                    v-for="(attachment, imageIndex) in message.attachments"
+                    :key="attachment.turnId ? `${attachment.turnId}-${attachment.position}` : imageIndex"
+                    :attachment="attachment"
+                    :label="`订单截图 ${imageIndex + 1}`"
+                    :load="loadMessageAttachment"
+                  />
+                </div>
                 <div class="markdown" v-html="renderMarkdown(message.content)" />
               </article>
             </div>
           </div>
 
           <form class="composer" @submit.prevent="sendMessage">
+            <div v-if="screenshots.length" class="composer-screenshots" aria-label="待发送的订单截图">
+              <div v-for="(image, index) in screenshots" :key="image.url" class="composer-screenshot">
+                <img :src="image.url" :alt="`订单截图 ${index + 1}`" />
+                <button type="button" :disabled="streaming || managing" :aria-label="`移除截图 ${index + 1}`"
+                        @click="removeScreenshot(index)">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
+                </button>
+              </div>
+            </div>
             <div class="composer-input">
               <textarea
                 v-model="question"
-                rows="2"
+                rows="1"
                 aria-label="输入消息"
                 :disabled="streaming || managing || !conversationId"
                 placeholder="使用 myAgent 让工作提效..."
                 @keydown="handleComposerKeydown"
               />
-              <button class="send-button" :disabled="streaming || managing || !conversationId || !question.trim()">
+              <input ref="screenshotInput" type="file" accept="image/png,image/jpeg" multiple hidden
+                     @change="addScreenshots" />
+              <button type="button" class="composer-upload" title="上传订单截图" aria-label="上传订单截图"
+                      :disabled="streaming || managing || !conversationId || screenshots.length >= 2"
+                      @click="screenshotInput?.click()">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+              <button class="send-button" :disabled="streaming || managing || !conversationId || (!question.trim() && !screenshots.length)">
                 {{ streaming ? '接收中' : '发送' }}
               </button>
             </div>
@@ -188,6 +215,7 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import MarkdownIt from 'markdown-it'
+import ChatAttachment from './ChatAttachment.vue'
 import SpiderAvatar from './SpiderAvatar.vue'
 
 const API_PREFIX = '/admin-api'
@@ -204,6 +232,8 @@ const loading = ref(false)
 const streaming = ref(false)
 const errorMessage = ref('')
 const question = ref('')
+const screenshotInput = ref(null)
+const screenshots = ref([])
 const messages = ref([])
 const conversations = ref([])
 const conversationId = ref(null)
@@ -316,6 +346,18 @@ function conversationRequest(path, method = 'GET', body) {
   })
 }
 
+async function loadMessageAttachment(attachment, signal) {
+  const query = new URLSearchParams({ turnId: attachment.turnId, position: attachment.position })
+  const response = await fetch(`${API_PREFIX}${CONVERSATIONS_PATH}/attachment?${query}`, {
+    headers: { Authorization: `Bearer ${accessToken.value}`, 'tenant-id': tenantId.value },
+    signal
+  })
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
+    throw new Error('截图加载失败')
+  }
+  return response.blob()
+}
+
 async function manageConversations(action) {
   if (managing.value || streaming.value) return
   managing.value = true
@@ -338,6 +380,7 @@ async function showConversation(id) {
   conversationId.value = id ?? null
   messages.value = history
   question.value = ''
+  clearScreenshots()
   scrollMessagesToBottom()
 }
 
@@ -492,7 +535,10 @@ function recordLoginActivity() {
 }
 
 watch([streaming, managing], () => checkLoginIdle())
-onUnmounted(() => clearTimeout(loginIdleTimer))
+onUnmounted(() => {
+  clearTimeout(loginIdleTimer)
+  clearScreenshots()
+})
 
 onMounted(() => {
   if (!accessToken.value) return
@@ -508,13 +554,57 @@ onMounted(() => {
   })
 })
 
+function addScreenshots(event) {
+  const files = Array.from(event.target.files || [])
+  event.target.value = ''
+  if (files.length + screenshots.value.length > 2) {
+    errorMessage.value = '一次最多发送两张订单截图。'
+    return
+  }
+  if (files.some(file => !['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 2 * 1024 * 1024)) {
+    errorMessage.value = '请选择 2 MB 以内的 PNG 或 JPEG 截图。'
+    return
+  }
+  errorMessage.value = ''
+  screenshots.value.push(...files.map(file => ({ file, url: URL.createObjectURL(file) })))
+}
+
+function removeScreenshot(index) {
+  const [image] = screenshots.value.splice(index, 1)
+  if (image) URL.revokeObjectURL(image.url)
+}
+
+function clearScreenshots() {
+  for (const image of screenshots.value) URL.revokeObjectURL(image.url)
+  screenshots.value = []
+}
+
 async function sendMessage() {
-  const content = question.value.trim()
-  if (!content || streaming.value || managing.value || !conversationId.value) return
+  const text = question.value.trim()
+  const attachments = screenshots.value.map(({ file }) => ({ file }))
+  const hasImages = attachments.length > 0
+  if ((!text && !hasImages) || streaming.value || managing.value || !conversationId.value) return
+  const content = text || '查询截图里的订单'
+  const headers = {
+    accept: 'text/event-stream, application/json',
+    Authorization: `Bearer ${accessToken.value}`,
+    'tenant-id': tenantId.value
+  }
+  let body
+  if (hasImages) {
+    body = new FormData()
+    body.append('conversationId', conversationId.value)
+    body.append('content', content)
+    for (const { file } of attachments) body.append('images', file)
+  } else {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify({ content, conversationId: conversationId.value })
+  }
 
   errorMessage.value = ''
   question.value = ''
-  messages.value.push({ role: 'user', content })
+  clearScreenshots()
+  messages.value.push({ role: 'user', content, attachments })
   messages.value.push({ role: 'assistant', content: '' })
   const displayedAnswer = messages.value.at(-1)
   scrollMessagesToBottom()
@@ -528,21 +618,18 @@ async function sendMessage() {
     idleTimer = setTimeout(() => {
       timedOut = true
       request.abort()
-    }, 45_000)
+    }, hasImages ? 180_000 : 45_000)
   }
 
   resetIdleTimer()
   try {
-    await fetchEventSource(`${API_PREFIX}/ai/langchain/chat/send-stream`, {
+    const endpoint = hasImages ? 'send-image-stream' : 'send-stream'
+    await fetchEventSource(`${API_PREFIX}/ai/langchain/chat/${endpoint}`, {
       method: 'POST',
       signal: request.signal,
       openWhenHidden: true,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken.value}`,
-        'tenant-id': tenantId.value
-      },
-      body: JSON.stringify({ content, conversationId: conversationId.value }),
+      headers,
+      body,
       async onopen(response) {
         resetIdleTimer()
         const contentType = response.headers.get('content-type') || ''
@@ -552,6 +639,9 @@ async function sendMessage() {
         const code = result?.code ?? response.status
         if (String(code) === '401') {
           throw new Error('登录已失效，请退出后重新登录。')
+        }
+        if (hasImages && ['404', '405', '501'].includes(String(code))) {
+          throw new Error('Java 后端还未加载截图上传接口，请重启后端服务后重试。')
         }
         const detail = result?.msg ?? result?.message ?? result?.detail
         throw new Error(typeof detail === 'string' && detail
@@ -585,7 +675,7 @@ async function sendMessage() {
       }
     })
     if (timedOut) {
-      throw new Error('45 秒未收到聊天数据，请重试或检查 Python 服务。')
+      throw new Error(hasImages ? '截图查询超时，请稍后重试。' : '45 秒未收到聊天数据，请重试或检查 Python 服务。')
     }
     if (!displayedAnswer.completed) {
       throw new Error('聊天连接提前结束，请重试。')
@@ -595,7 +685,8 @@ async function sendMessage() {
     errorMessage.value = error.message || 'LangChain 请求失败，请确认 Spring Boot 与 FastAPI 均已启动'
     if (!displayedAnswer.completed) {
       messages.value.splice(-2)
-      question.value = content
+      question.value = text
+      screenshots.value = attachments.map(({ file }) => ({ file, url: URL.createObjectURL(file) }))
     }
   } finally {
     clearTimeout(idleTimer)
@@ -626,6 +717,7 @@ async function logout(message = '') {
   conversations.value = []
   messages.value = []
   question.value = ''
+  clearScreenshots()
   errorMessage.value = message
   closeConversations()
 
@@ -969,6 +1061,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
 .avatar.user svg { width: 100%; height: 100%; }
 .message { min-width: 0; max-width: 100%; padding: 3px 0; }
 .message.user { max-width: 85%; padding: 9px 14px; border-radius: 14px; background: var(--user-bubble); }
+.message-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .message.assistant:has(.markdown:empty)::before {
   display: inline-block;
   width: 18px;
@@ -998,10 +1091,13 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
   padding: 8px 0 max(16px, env(safe-area-inset-bottom));
 }
 .composer-input {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 9px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) 36px;
+  align-items: center;
+  height: 88px;
+  gap: 1px 8px;
+  padding: 6px 9px;
   border: 1px solid #d8d8d8;
   border-radius: 16px;
   background: #fff;
@@ -1012,10 +1108,54 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
   outline: none;
   box-shadow: 0 0 0 0.5px var(--pink-outline), var(--autofill-shadow, 0 0 0 transparent);
 }
+.composer-upload {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  color: #414141;
+  background: transparent;
+}
+.composer-upload:hover:not(:disabled) { background: #f2f2f2; }
+.composer-screenshots { display: flex; gap: 8px; margin-bottom: 8px; }
+.composer-screenshot {
+  position: relative;
+  width: 76px;
+  height: 56px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.composer-screenshot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.composer-screenshot button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: #262626c9;
+}
+.composer-screenshot button svg { width: 13px; height: 13px; }
+@media (hover: hover) {
+  .composer-screenshot button { opacity: 0; pointer-events: none; }
+  .composer-screenshot:hover button, .composer-screenshot button:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .composer textarea {
-  flex: 1;
+  grid-column: 1 / -1;
+  height: 100%;
   min-width: 0;
-  padding: 6px;
+  min-height: 0;
+  padding: 2px 6px 1px;
+  overflow-y: auto;
   border: 0;
   outline: none;
   resize: none;
@@ -1030,7 +1170,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
   font-size: 13px;
   opacity: .64;
 }
-.send-button { min-width: 64px; white-space: nowrap; font-size: 14px; }
+.send-button { min-width: 64px; height: 36px; white-space: nowrap; font-size: 14px; }
 .send-button:hover:not(:disabled) { background: #414141; }
 .send-button:disabled { background: #ededed; color: #595959; opacity: 1; }
 .error, .login-card .error { color: #93415e; font-size: 14px; overflow-wrap: anywhere; }

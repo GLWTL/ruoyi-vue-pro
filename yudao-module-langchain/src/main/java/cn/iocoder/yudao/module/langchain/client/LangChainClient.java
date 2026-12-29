@@ -26,6 +26,11 @@ public class LangChainClient {
 
     public Flux<String> streamChat(String content, Long conversationId, List<HistoryMessage> history,
                                    String authorization, String tenantId) {
+        return streamChat(content, conversationId, history, authorization, tenantId, List.of());
+    }
+
+    public Flux<String> streamChat(String content, Long conversationId, List<HistoryMessage> history,
+                                   String authorization, String tenantId, List<byte[]> images) {
         if (!properties.isEnable()) {
             return Flux.error(new IllegalStateException("LangChain 转发未启用，请设置 yudao.langchain.enable=true"));
         }
@@ -34,6 +39,9 @@ public class LangChainClient {
         body.put("conversationId", conversationId);
         if (history != null && !history.isEmpty()) {
             body.put("history", history);
+        }
+        if (!images.isEmpty()) {
+            body.put("images", images);
         }
         return WebClient.builder()
                 .baseUrl(properties.getBaseUrl())

@@ -1,14 +1,16 @@
 package cn.iocoder.yudao.module.langchain.controller.admin;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.web.core.util.WebFrameworkUtils;
 import cn.iocoder.yudao.module.langchain.controller.admin.vo.LangChainChatReqVO;
-import cn.iocoder.yudao.module.langchain.controller.admin.vo.LangChainChatReqVO.HistoryMessage;
 import cn.iocoder.yudao.module.langchain.service.LangChainConversationService;
+import cn.iocoder.yudao.module.langchain.service.LangChainConversationService.ChatAttachment;
 import cn.iocoder.yudao.module.langchain.service.LangChainConversationService.Conversation;
+import cn.iocoder.yudao.module.langchain.service.LangChainConversationService.ConversationMessage;
 import cn.iocoder.yudao.module.langchain.service.LangChainConversationService.Owner;
 import cn.iocoder.yudao.module.langchain.service.LangChainService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -20,6 +22,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,8 +32,12 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import reactor.core.publisher.Flux;
 
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
@@ -59,8 +66,20 @@ public class LangChainController {
     }
 
     @GetMapping("/conversation/messages")
-    public CommonResult<List<HistoryMessage>> messages(@RequestParam("id") Long id) {
+    public CommonResult<List<ConversationMessage>> messages(@RequestParam("id") Long id) {
         return success(conversations.messages(owner(), id));
+    }
+
+    @GetMapping("/conversation/attachment")
+    @ApiAccessLog(responseEnable = false)
+    public ResponseEntity<byte[]> attachment(@RequestParam("turnId") Long turnId,
+                                              @RequestParam("position") int position) {
+        ChatAttachment image = conversations.attachment(owner(), turnId, position);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(MediaType.parseMediaType(image.contentType()))
+                .body(image.data());
     }
 
     @DeleteMapping("/conversation/delete")
@@ -86,6 +105,46 @@ public class LangChainController {
             return langChainService.streamChat(reqVO, authorization, tenantId);
         }
         return langChainService.streamConversation(reqVO, owner(), authorization);
+    }
+
+    @Operation(summary = "发送订单截图和问题（流式）")
+    @ApiAccessLog(requestEnable = false)
+    @PostMapping(value = "/chat/send-image-stream", consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> sendImageMessage(
+            @RequestParam("conversationId") Long conversationId,
+            @RequestParam(value = "content", defaultValue = "查询截图里的订单") String content,
+            @RequestParam("images") List<MultipartFile> files,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization)
+            throws IOException {
+        Owner owner = owner();
+        if (files.isEmpty() || files.size() > 2) {
+            throw new ServiceException(400, "请选择 1 至 2 张订单截图");
+        }
+        List<ChatAttachment> images = new ArrayList<>(files.size());
+        for (MultipartFile file : files) {
+            if (file.isEmpty() || file.getSize() > 2 * 1024 * 1024) {
+                throw new ServiceException(400, "每张截图必须小于等于 2 MB");
+            }
+            byte[] data = file.getBytes();
+            byte[] png = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+            byte[] jpeg = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
+            if (startsWith(data, png)) {
+                images.add(new ChatAttachment(MediaType.IMAGE_PNG_VALUE, data));
+            } else if (startsWith(data, jpeg)) {
+                images.add(new ChatAttachment(MediaType.IMAGE_JPEG_VALUE, data));
+            } else {
+                throw new ServiceException(400, "订单截图只支持 PNG 和 JPEG");
+            }
+        }
+        LangChainChatReqVO request = new LangChainChatReqVO();
+        request.setConversationId(conversationId);
+        request.setContent(content);
+        return langChainService.streamConversation(request, owner, authorization, images);
+    }
+
+    private static boolean startsWith(byte[] data, byte[] signature) {
+        return data.length >= signature.length && Arrays.equals(data, 0, signature.length, signature, 0, signature.length);
     }
 
     private Owner owner() {
